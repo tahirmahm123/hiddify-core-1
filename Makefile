@@ -12,7 +12,7 @@ Not available for Windows! use bash in WSL
 endif
 CRONET_GO_VERSION := $(shell cat hiddify-sing-box/.github/CRONET_GO_VERSION)
 TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_grpc,with_awg,tfogo_checklinkname0,with_naive_outbound,with_conntrack
-IOS_ADD_TAGS=with_dhcp,with_low_memory,with_purego
+IOS_ADD_TAGS=with_dhcp,with_low_memory
 MACOS_ADD_TAGS=with_dhcp
 WINDOWS_ADD_TAGS=with_purego
 LDFLAGS=-w -s -checklinkname=0 -buildid= $${CODE_VERSION}
@@ -164,15 +164,35 @@ macos-amd64:
 	env GOOS=darwin GOARCH=amd64 CGO_CFLAGS="-mmacosx-version-min=10.11 -O2" CGO_LDFLAGS="-mmacosx-version-min=10.11 -O2 -lpthread" CGO_ENABLED=1 go build -trimpath -tags $(TAGS),$(MACOS_ADD_TAGS) -buildmode=c-shared -o $(BINDIR)/$(LIBNAME)-amd64.dylib ./platform/desktop
 macos-arm64:
 	env GOOS=darwin GOARCH=arm64 CGO_CFLAGS="-mmacosx-version-min=10.11 -O2" CGO_LDFLAGS="-mmacosx-version-min=10.11 -O2 -lpthread" CGO_ENABLED=1 go build -trimpath -tags $(TAGS),$(MACOS_ADD_TAGS) -buildmode=c-shared -o $(BINDIR)/$(LIBNAME)-arm64.dylib ./platform/desktop
+
+macos-cli-amd64:
+	env GOOS=darwin GOARCH=amd64 CGO_CFLAGS="-mmacosx-version-min=10.11 -O2" CGO_LDFLAGS="./$(LIBNAME).dylib -mmacosx-version-min=10.11 -O2 -lpthread -Wl,-rpath,@executable_path/lib" $(GOBUILDSRV) -o $(BINDIR)/$(CLINAME)-amd64 ./cmd/bydll
+
+macos-cli-arm64:
+	env GOOS=darwin GOARCH=arm64 CGO_CFLAGS="-mmacosx-version-min=10.11 -O2" CGO_LDFLAGS="./$(LIBNAME).dylib -mmacosx-version-min=10.11 -O2 -lpthread -Wl,-rpath,@executable_path/lib" $(GOBUILDSRV) -o $(BINDIR)/$(CLINAME)-arm64 ./cmd/bydll
 	
 macos: prepare macos-amd64 macos-arm64 
 	
 	lipo -create $(BINDIR)/$(LIBNAME)-amd64.dylib $(BINDIR)/$(LIBNAME)-arm64.dylib -output $(BINDIR)/$(LIBNAME).dylib
+	install_name_tool -id @rpath/$(LIBNAME).dylib $(BINDIR)/$(LIBNAME).dylib
 	cp $(BINDIR)/$(LIBNAME).dylib ./$(LIBNAME).dylib 
 	mv $(BINDIR)/$(LIBNAME)-arm64.h $(BINDIR)/desktop.h 
-	# env GOOS=darwin GOARCH=amd64 CGO_CFLAGS="-mmacosx-version-min=10.15" CGO_LDFLAGS="-mmacosx-version-min=10.15" CGO_LDFLAGS="bin/$(LIBNAME).dylib"  CGO_ENABLED=1 $(GOBUILDSRV)  -o $(BINDIR)/$(CLINAME) ./cmd/bydll
-	# rm ./$(LIBNAME).dylib
-	# chmod +x $(BINDIR)/$(CLINAME)
+	mkdir -p $(BINDIR)/lib
+	cp $(BINDIR)/$(LIBNAME).dylib $(BINDIR)/lib/$(LIBNAME).dylib
+	$(MAKE) macos-cli-amd64
+	$(MAKE) macos-cli-arm64
+	install_name_tool -change $(LIBNAME)-amd64.dylib @rpath/$(LIBNAME).dylib $(BINDIR)/$(CLINAME)-amd64 || true
+	install_name_tool -change $(LIBNAME)-arm64.dylib @rpath/$(LIBNAME).dylib $(BINDIR)/$(CLINAME)-arm64 || true
+	install_name_tool -change $(LIBNAME).dylib @rpath/$(LIBNAME).dylib $(BINDIR)/$(CLINAME)-amd64 || true
+	install_name_tool -change $(LIBNAME).dylib @rpath/$(LIBNAME).dylib $(BINDIR)/$(CLINAME)-arm64 || true
+	lipo -create $(BINDIR)/$(CLINAME)-amd64 $(BINDIR)/$(CLINAME)-arm64 -output $(BINDIR)/$(CLINAME)
+	chmod +x $(BINDIR)/$(CLINAME)
+	rm -f ./$(LIBNAME).dylib
+	if [ ! -f $(BINDIR)/lib/$(LIBNAME).dylib -o ! -f $(BINDIR)/$(CLINAME) ]; then \
+		echo "Error: $(LIBNAME).dylib or $(CLINAME) not built"; \
+		ls -R $(BINDIR); \
+		exit 1; \
+	fi
 
 prepare: 
 	go mod tidy
